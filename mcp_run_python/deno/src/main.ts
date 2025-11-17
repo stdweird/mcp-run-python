@@ -173,6 +173,79 @@ function runStreamableHttp(port: number, deps: string[], returnMode: string) {
   const transports: { [sessionId: string]: StreamableHTTPServerTransport } = {}
 
   const server = http.createServer(async (req, res) => {
+    // litellm client hack; gpt5-mini
+    console.log(`Start req ${req}`)
+
+    const forbidden = 'mcp-protocol-version' // normalized key we want
+    const raw = (req as any).rawHeaders as string[] | undefined
+
+    let chosenValue: string | undefined
+    let hadExactLower = false
+
+    if (Array.isArray(raw) && raw.length) {
+        // Prefer an exact-lowercase raw header value first
+        for (let i = 0; i < raw.length; i += 2) {
+            const name = raw[i]
+            const value = raw[i + 1]
+            if (name === forbidden) {
+                chosenValue = value
+                hadExactLower = true
+                break
+            }
+        }
+        // If no exact-lowercase, fall back to the first case-insensitive match
+        if (chosenValue === undefined) {
+            for (let i = 0; i < raw.length; i += 2) {
+                if (raw[i].toLowerCase() === forbidden) {
+                    chosenValue = raw[i + 1]
+                    break
+                }
+            }
+        }
+
+        // Rebuild rawHeaders:
+        // - keep non-mcp headers as-is
+        // - if we had an exact lowercase entry, keep only the first such entry
+        // - otherwise drop all mcp variants now and add one lowercase entry at the end (with chosenValue)
+        const newRaw: string[] = []
+        let keptLowercase = false
+        for (let i = 0; i < raw.length; i += 2) {
+            const name = raw[i]
+            const value = raw[i + 1]
+            if (name.toLowerCase() !== forbidden) {
+                newRaw.push(name, value)
+                continue
+            }
+            // name is a case-insensitive match
+            if (name === forbidden) {
+                if (!keptLowercase) {
+                    newRaw.push(name, value)
+                    keptLowercase = true
+                }
+            // else skip additional lowercase duplicates
+            } else {
+                // mixed-case variant: drop it
+                continue
+            }
+        }
+        // if no exact lowercase existed but we found a chosenValue from mixed-case, add a lowercase entry
+        if (!hadExactLower && chosenValue !== undefined) {
+            newRaw.push(forbidden, chosenValue)
+        }
+        (req as any).rawHeaders = newRaw
+    }
+
+    // Normalize req.headers: remove any case-insensitive keys and inject chosenValue (if any)
+    if (req.headers) {
+        for (const k of Object.keys(req.headers)) {
+            if (k.toLowerCase() === forbidden) delete req.headers[k]
+        }
+        if (chosenValue !== undefined) {
+            req.headers[forbidden] = chosenValue
+        }
+    }
+    // end litellm hack
+
     const url = httpGetUrl(req)
     let pathMatch = false
     function match(method: string, path: string): boolean {
