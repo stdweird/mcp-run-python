@@ -203,36 +203,12 @@ function runStreamableHttp(port: number, deps: string[], returnMode: string) {
             }
         }
 
-        // Rebuild rawHeaders:
-        // - keep non-mcp headers as-is
-        // - if we had an exact lowercase entry, keep only the first such entry
-        // - otherwise drop all mcp variants now and add one lowercase entry at the end (with chosenValue)
-        const newRaw: string[] = []
-        let keptLowercase = false
-        for (let i = 0; i < raw.length; i += 2) {
-            const name = raw[i]
-            const value = raw[i + 1]
-            if (name.toLowerCase() !== forbidden) {
-                newRaw.push(name, value)
-                continue
-            }
-            // name is a case-insensitive match
-            if (name === forbidden) {
-                if (!keptLowercase) {
-                    newRaw.push(name, value)
-                    keptLowercase = true
-                }
-            // else skip additional lowercase duplicates
-            } else {
-                // mixed-case variant: drop it
-                continue
-            }
-        }
-        // if no exact lowercase existed but we found a chosenValue from mixed-case, add a lowercase entry
-        if (!hadExactLower && chosenValue !== undefined) {
-            newRaw.push(forbidden, chosenValue)
-        }
-        (req as any).rawHeaders = newRaw
+    }
+
+    // If the chosen value is a comma-joined string, take the first element only
+    if (typeof chosenValue === 'string') {
+        chosenValue = chosenValue.split(',')[0].trim()
+        if (chosenValue === '') chosenValue = undefined
     }
 
     // Normalize req.headers: remove any case-insensitive keys and inject chosenValue (if any)
